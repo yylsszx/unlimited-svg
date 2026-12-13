@@ -1,7 +1,7 @@
 name: Deploy to Cloudflare Pages
 
 # push 到 main 即自动同步部署到 Cloudflare Pages（直传模式）。
-# 需要在仓库 Settings → Secrets → Actions 配置两个 secret：
+# 使用 environment: production 的环境 secrets（Settings → Environments → production）：
 #   CLOUDFLARE_API_TOKEN   具有 Cloudflare Pages:Edit 权限的 API Token
 #   CLOUDFLARE_ACCOUNT_ID  Cloudflare 账户 ID
 on:
@@ -16,6 +16,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: production
     timeout-minutes: 15
     steps:
       - name: Checkout
