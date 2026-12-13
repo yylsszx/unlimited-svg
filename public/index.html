@@ -105,6 +105,9 @@
       </div>
       <div class="bar"><div class="bar-fill" id="barFill"></div></div>
       <div class="note" id="note"></div>
+      <div class="btnrow cont-row" id="contRow" hidden>
+        <button class="btn primary" id="contBtn" type="button">▶ 继续接力（从断点续写）</button>
+      </div>
     </div>
   </section>
 
@@ -169,8 +172,8 @@
         <h4>常见问题</h4>
         <ul>
           <li><b>提示配额（quota）不足？</b>匿名共享配额用完了——在设置里填 HF Token，或过几小时再试，或切另一条上游线路。</li>
-          <li><b>流中途断了？</b>正常会自动从断点续写（最多 2 次）；模型偶尔会从头重画，也会自动跟随（最多 10 次）。</li>
-          <li><b>结果没画完就停？</b>关掉「自动多轮续写」时，GPU 时间窗到点就会停；开启后会自动接力到闭合。</li>
+          <li><b>流中途断了？</b>会自动从断点接力到闭合：网络断流/平台网关超时会先快速恢复（每轮 ≤2 次），之后转入自动接力轮；模型偶尔从头重画也会自动跟随（≤10 次）。也可随时点「继续接力」按钮手动续写。</li>
+          <li><b>结果没画完就停？</b>关掉「自动多轮续写」时，GPU 时间窗到点就会停（点「继续接力」可手动续）；开启后自动接力到闭合。</li>
           <li><b>写实照片还原有限？</b>模型输出是矢量插画风格，不是照片级位图，超复杂图像可能超出 30k Token 上限。</li>
         </ul>
       </div>

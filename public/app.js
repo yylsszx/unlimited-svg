@@ -13,6 +13,8 @@
  *      {"error": "…"}
  *   → done 但未闭合 </svg> 时，带 partial_svg 自动续写下一轮（take），
  *     官方规则：模型偶尔从头重画时跟随新版本（≤10 次），断流自动恢复（≤2 次）。
+ *   → SSE 被平台网关超时切断（如 300s）或网络断流时，同样带 partial_svg 自动接力；
+ *     手动停止/上游报错则亮出「继续接力」按钮，一键从断点续写。
  * ============================================================ */
 "use strict";
 
@@ -255,8 +257,17 @@
     }, 650);
   }
 
+  /** 上游偶发输出不闭合标记时兜底：解析失败就用 previewSvg 自动修复后再渲染 */
+  function wellFormed(svgText) {
+    try {
+      const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+      return !doc.querySelector("parsererror");
+    } catch (_) { return false; }
+  }
+
   function renderFinal() {
-    const svg = extractSvg(state.raw);
+    let svg = extractSvg(state.raw);
+    if (svg && !wellFormed(svg)) svg = previewSvg(state.raw);
     if (svg) {
       const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
       if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
@@ -267,6 +278,7 @@
 
   /* ---------------- 单轮生成 ---------------- */
   async function runTake(isContinue) {
+    $("contRow").hidden = true;
     state.takeBytes = 0;
     state.sawComplete = false;
     state.sawAny = false;
@@ -401,8 +413,11 @@
 
     clearInterval(watch); state.watch = null;
 
-    // 流结束但没有任何 done 载荷：有部分产出按中断收尾，否则尝试恢复
-    if (!state.done) {
+    // 流结束但没有收到 complete 事件才按中断处理。
+    // （注意：finalize 的自动接力分支会把 state.done 复位为 false，
+    //  这里必须用 sawComplete 判断本轮是否已正常收尾，否则会二次 finalize，
+    //  把 state.done 重新置 true、令已排定的接力轮被跳过 —— 历史上“不续写”的根因。）
+    if (!state.done && !state.sawComplete) {
       if (state.raw) finalize("interrupted");
       else recover("连接建立后没有返回任何数据");
       return;
@@ -415,13 +430,16 @@
   }
 
   /*
-   * 上游时窗/配额自动降档：ZeroGPU 按当前实测速度估算 GPU 时长，
-   * 请求过长会触发 ZeroGPUIllegalDuration；匿名/低配额时段会触发
-   * ZeroGPUQuotaExceeded（剩余秒数不足）。两种场景都把单轮长度减半重试，
-   * 让请求时长逐渐逼近可用额度，链式续写机制会自动把剩下的部分接力补完。
+   * 上游时窗/配额自动降档：
+   * - ZeroGPUIllegalDuration / duration quota（秒数余额不足）→ 请求时长过长导致，
+   *   把单轮长度减半重试，让请求时长逐渐逼近可用额度，链式续写接力补完。
+   * - ZeroGPUQuotaExceeded 的 runs limit（调用次数用尽）→ 减半无意义（每 run 都计数），
+   *   不重试，直接提示填 HF Token 或切换线路。
    */
   function tryDurationDowngrade(msg) {
-    if (!/ZeroGPUIllegalDuration|GPU duration|IllegalDuration|ZeroGPUQuotaExceeded|quota \(/i.test(String(msg))) return false;
+    const s = String(msg);
+    if (/ZeroGPUQuotaExceeded/i.test(s) && /runs limit/i.test(s)) return false; // 次数配额：降档无效
+    if (!/ZeroGPUIllegalDuration|GPU duration|IllegalDuration|ZeroGPUQuotaExceeded|quota \(/i.test(s)) return false;
     if (state.durationHalvings >= 5) return false;
     state.durationHalvings += 1;
     const prev = state.effectiveTokens || cfg.tokens;
@@ -432,7 +450,7 @@
     setTimeout(() => {
       if (!state.running) {
         state.done = false;
-        runTake(!!state.raw);
+        runTake(!!state.raw).catch(handleChainFailure);
       }
     }, 800);
     return true;
@@ -446,7 +464,7 @@
       state.resumes += 1;
       setNote(`${reason} —— 正在从断点自动续写（第 ${state.resumes}/${MAX_RESUMES} 次）…`, "warn");
       setTimeout(() => {
-        if (!state.running && !state.done && state.path) runTake(!!state.raw);
+        if (!state.running && !state.done && state.path) safeRunTake();
       }, 1200);
     } else {
       setNote(`${reason}，且自动恢复已达上限。已生成部分保留在代码页，可点「重新生成」从头再来。`, "err");
@@ -462,8 +480,8 @@
     if (tryDurationDowngrade(msg)) return; // 时窗/配额限制：自动降档重试
     const q = /quota|429|exceed|limit/i.test(msg);
     if (state.raw) {
-      finalize("interrupted");
-      setNote("上游返回错误：" + msg, "err");
+      finalize("error");
+      setNote("上游返回错误：" + msg + "。可点「继续接力」从断点重试。", "err");
     } else {
       setChip("err", "生成失败");
       setNote("上游错误：" + msg, "err");
@@ -476,6 +494,23 @@
   }
 
   /* ---------------- 完成与链式续写 ---------------- */
+  /* 接力轮的失败兑底：join/SSE 阶段失败不能让应用死掉 —— 回到未闭合暂停态并亮出按钮 */
+  function handleChainFailure(e) {
+    if (state.done) return;
+    setRunning(false);
+    const msg = e && e.message ? e.message : String(e);
+    const canCont = state.raw && state.path && !state.chainBlocked && state.chain < MAX_TAKES;
+    setNote("接力请求失败：" + msg + "。" + (canCont ? "点「继续接力」可重试（上游可能正在重启，稍候亦可）。" : "可点「重新生成」从头再来。"), "err");
+    if (state.raw) { setChip("live", "未闭合 · 已暂停"); renderFinal(); saveHistory(null); }
+    else setChip("err", "生成失败");
+    $("contRow").hidden = !canCont;
+    $("contBtn").disabled = !canCont;
+  }
+
+  function safeRunTake() {
+    runTake(true).catch(handleChainFailure);
+  }
+
   function finalize(kind) {
     state.done = true;
     abortTake();
@@ -490,24 +525,39 @@
       setChip("done", `完成 · ${svg.length.toLocaleString()} 字符 · ${state.chain} 轮`);
       setNote(`SVG 生成完毕（共 ${state.chain} 轮接力）。左侧为原图，右侧为矢量结果，可直接下载或复制。`, "ok");
       saveHistory(svg);
-    } else if (kind === "done" && state.raw && cfg.autoChain && !state.chainBlocked && state.chain < MAX_TAKES) {
-      setNote(`第 ${state.chain} 轮在 ${state.tokens} 增量处结束但未闭合，300ms 后自动接力（${state.chain}/${MAX_TAKES}）…`, "warn");
-      setChip("live", `take ${state.chain + 1}（续写）`);
+      $("contRow").hidden = true;
+    } else if ((kind === "done" || kind === "interrupted") && state.raw && cfg.autoChain && !state.chainBlocked && state.chain < MAX_TAKES) {
+      // done：GPU 时间窗到点；interrupted：SSE 被平台网关超时（300s）或网络断流切断。
+      // 两种情况都自动带 partial_svg 从断点接力，直到 </svg> 闭合。
+      const cause = kind === "interrupted"
+        ? "本轮连接被切断（平台网关超时或网络波动）"
+        : `GPU 时间窗到点（第 ${state.chain} 轮 ${state.tokens} 增量）`;
+      setNote(`${cause}，SVG 未闭合。即将自动从 ${state.raw.length.toLocaleString()} 字符断点处接力（${state.chain}/${MAX_TAKES} 轮）…`, "warn");
+      setChip("live", `take ${state.chain + 1}（自动接力）`);
       state.done = false;
       state.resumes = 0; // 新一轮重置断流恢复配额
-      setTimeout(() => { if (!state.running && !state.done) runTake(true); }, 300);
+      setTimeout(() => { if (!state.running && !state.done) safeRunTake(); }, kind === "interrupted" ? 1000 : 300);
       return;
     } else if (state.raw) {
       renderFinal();
-      setChip("live", "未闭合 · 已保留");
-      const why = state.chainBlocked
-        ? "模型连续从头重画已达上限，链式续写已停（防止空转烧配额）。"
-        : (cfg.autoChain ? `已达 ${MAX_TAKES} 轮上限或上游中断，` : "「自动续写」未开启，");
-      setNote(why + "已生成的部分保留在代码页，可下载半成品或点「重新生成」。", "warn");
+      setChip("live", "未闭合 · 已暂停");
+      const canCont = !!state.path && !state.chainBlocked && state.chain < MAX_TAKES;
+      let why;
+      if (kind === "stopped") why = "已手动停止。";
+      else if (kind === "error") why = "上游返回错误。";
+      else if (state.chainBlocked) why = "模型连续从头重画已达上限，链式续写已停（防配额空转）。";
+      else if (!cfg.autoChain) why = "「自动多轮续写」未开启。";
+      else why = `已达 ${MAX_TAKES} 轮接力上限。`;
+      setNote(why + (canCont
+        ? `已生成 ${state.raw.length.toLocaleString()} 字符，点下方「继续接力」从断点续写（剩余 ${MAX_TAKES - state.chain} 轮）。`
+        : "已生成的部分保留在代码页，可下载半成品或点「重新生成」。"), "warn");
+      $("contRow").hidden = !canCont;
+      $("contBtn").disabled = !canCont;
       saveHistory(null);
     } else {
       setChip("err", "未生成内容");
       if (kind === "restart-loop") setNote("模型反复从头重画，已停止（保护配额）。请换一张图或调整温度后重试。", "err");
+      $("contRow").hidden = true;
     }
 
     ["copyBtn", "dlSvgBtn", "dlPngBtn", "rerunBtn"].forEach((id) => { $(id).hidden = !state.raw; });
@@ -536,6 +586,7 @@
     state.chainBlocked = false; state.finalInfo = null;
     state.effectiveTokens = cfg.tokens; state.durationHalvings = 0;
     $("progressSection").hidden = false;
+    $("contRow").hidden = true;
     $("workSection").hidden = false;
     selectTab("preview");
     $("cmpOrig").src = URL.createObjectURL(state.blob);
@@ -815,10 +866,17 @@
     $("goBtn").addEventListener("click", startFresh);
     $("stopBtn").addEventListener("click", () => {
       abortTake();
-      if (!state.done) finalize("interrupted");
-      toast("已停止，已生成部分保留");
+      if (!state.done) finalize("stopped");
+      toast("已停止；点「继续接力」可从断点续写");
     });
     $("rerunBtn").addEventListener("click", () => { if (!state.running) startFresh(); });
+    $("contBtn").addEventListener("click", () => {
+      if (state.running) return;
+      if (!state.path) { toast("上游文件已过期，请点「重新生成」", true); return; }
+      state.done = false;
+      state.resumes = 0;
+      safeRunTake();
+    });
 
     $("copyBtn").addEventListener("click", async () => {
       const svg = extractSvg(state.raw) || state.raw;

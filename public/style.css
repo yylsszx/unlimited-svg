@@ -178,6 +178,8 @@ section { margin-top: 18px; }
 .note.err { color: var(--err); }
 .note.ok { color: var(--ok); }
 .note.warn { color: var(--warn); }
+.cont-row { margin-top: 10px; }
+.cont-row .btn { font-size: 14px; padding: 9px 20px; }
 
 /* ---------- 工作区 ---------- */
 .tabs { display: flex; gap: 4px; align-items: center; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
