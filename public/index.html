@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Unlimited-SVG · 图像转矢量工作台</title>
+<meta name="description" content="把任意图像实时转换为可编辑的 SVG 矢量图。基于百度开源的 baidu/Unlimited-SVG 多模态模型（0.5B 激活参数），云端 GPU 推理，无需本机显卡。">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#2dd4bf"/><stop offset="1" stop-color="#38bdf8"/>
+        </linearGradient>
+      </defs>
+      <path fill="none" stroke="url(#lg)" stroke-width="2.6" stroke-linecap="round"
+        d="M9 16c0-3.3 2.4-6 5.4-6 4.6 0 4.6 12 9.2 12 3 0 5.4-2.7 5.4-6s-2.4-6-5.4-6c-4.6 0-4.6 12-9.2 12C11.4 22 9 19.3 9 16Z"
+        transform="translate(-4.6 0) scale(1.08 1)"/>
+    </svg>
+    <div class="brand-txt">
+      <b>Unlimited-SVG</b><span class="tag">Web 工作台</span>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span class="upstream-dot" id="upstreamDot" title="上游状态"></span>
+    <span class="upstream-label" id="upstreamLabel">检查上游中…</span>
+    <button class="btn ghost" id="settingsBtn" type="button">设置</button>
+    <a class="btn ghost" href="https://github.com/yylsszx/unlimited-svg" target="_blank" rel="noopener">GitHub</a>
+  </div>
+</header>
+
+<main>
+  <!-- ============ 上传区 ============ -->
+  <section id="hero">
+    <h1>图像 <span class="accent">→</span> 可编辑 SVG，一笔一画实时临摹</h1>
+    <p class="sub">基于百度开源多模态模型 <code>baidu/Unlimited-SVG</code>（约 0.5B 激活参数），
+      云端 ZeroGPU 推理，<b>不依赖本机显卡</b>。矢量结果分层、元素可独立编辑。</p>
+    <div class="stats">
+      <div class="stat"><b>2048²</b><span>输入画布</span></div>
+      <div class="stat"><b>1024</b><span>视觉 Token</span></div>
+      <div class="stat"><b>32k</b><span>生成上下文</span></div>
+      <div class="stat"><b>30000</b><span>Token 上限</span></div>
+    </div>
+  </section>
+
+  <section id="dropzoneSection">
+    <div id="dropzone" role="button" tabindex="0" aria-label="上传图片">
+      <div class="dz-icon">🖼️</div>
+      <div class="dz-title">拖拽图片到这里，或 点击选择 / Ctrl+V 粘贴</div>
+      <div class="dz-sub">JPG · PNG · WEBP · 透明背景自动合成白底 · 上传前自动压到 2048²（官方同款预处理）</div>
+    </div>
+    <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp,image/*" hidden>
+    <button class="btn ghost" id="sampleBtn" type="button">没有图？画一张示例图试试 →</button>
+  </section>
+
+  <!-- ============ 参数 ============ -->
+  <section id="paramsSection" hidden>
+    <div class="card params">
+      <div class="img-card" id="imgCard">
+        <div class="thumb"><img id="inputImg" alt="输入图片"></div>
+        <div class="img-meta">
+          <span id="imgName">image</span>
+          <span class="bytes" id="imgBytes"></span>
+          <button class="remove" id="removeImg" title="移除图片" type="button">✕</button>
+        </div>
+      </div>
+      <div class="ctrls">
+        <label class="ctrl">
+          <span>采样温度 <b id="tempValue">0.0</b></span>
+          <input type="range" id="tempRange" min="0" max="0.8" step="0.05" value="0">
+          <span class="hint" id="tempHint">0–0.3：图表 / CAD / UI 线框（几何精准）</span>
+        </label>
+        <label class="ctrl">
+          <span>单轮生成长度上限</span>
+          <select id="tokensSelect">
+            <option value="2048">2048（小图标 / logo）</option>
+            <option value="8192" selected>8192（默认，大多数图片）</option>
+            <option value="16384">16384（复杂插画）</option>
+            <option value="30000">30000（极限，CAD 大图）</option>
+          </select>
+        </label>
+        <label class="ctrl checkbox">
+          <input type="checkbox" id="autoChain" checked>
+          <span>自动多轮续写（GPU 时间窗到点后自动接力，直到 &lt;/svg&gt; 闭合）</span>
+        </label>
+        <div class="btnrow">
+          <button class="btn primary" id="goBtn" type="button">⟲ 开始矢量化</button>
+          <button class="btn danger" id="stopBtn" type="button" hidden>■ 停止（保留已生成部分）</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 进度 ============ -->
+  <section id="progressSection" hidden>
+    <div class="card progress-card">
+      <div class="chip-row">
+        <span class="chip live" id="chip">准备中…</span>
+        <span class="metrics" id="metrics">—</span>
+      </div>
+      <div class="bar"><div class="bar-fill" id="barFill"></div></div>
+      <div class="note" id="note"></div>
+    </div>
+  </section>
+
+  <!-- ============ 工作区 ============ -->
+  <section id="workSection" hidden>
+    <div class="card work-card">
+      <div class="tabs">
+        <button class="tab active" id="tabPreview" type="button">预览对比</button>
+        <button class="tab" id="tabCode" type="button">SVG 代码</button>
+        <button class="tab" id="tabHistory" type="button">历史记录</button>
+        <div class="tab-actions">
+          <button class="btn ghost" id="copyBtn" type="button" hidden>复制 SVG</button>
+          <button class="btn ghost" id="dlSvgBtn" type="button" hidden>下载 .svg</button>
+          <button class="btn ghost" id="dlPngBtn" type="button" hidden>下载 .png</button>
+          <button class="btn ghost" id="rerunBtn" type="button" hidden>重新生成</button>
+        </div>
+      </div>
+
+      <div id="panePreview" class="pane">
+        <div class="compare">
+          <figure class="cmp">
+            <figcaption>原图（2048² 输入）</figcaption>
+            <img id="cmpOrig" alt="原图">
+          </figure>
+          <figure class="cmp">
+            <figcaption id="svgCap">SVG 矢量结果（实时渲染）</figcaption>
+            <div class="svg-holder checker"><img id="cmpSvg" alt="SVG 结果"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="paneCode" class="pane" hidden>
+        <pre id="codeBox" class="codebox" tabindex="0"></pre>
+      </div>
+
+      <div id="paneHistory" class="pane" hidden>
+        <div id="histList" class="hist-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 说明 ============ -->
+  <section id="aboutSection">
+    <details class="card about">
+      <summary>工作原理 · 使用建议 · 常见问题</summary>
+      <div class="about-body">
+        <h4>这是什么？</h4>
+        <p>百度 ERNIE 多模态团队 2026-12 开源的图像转 SVG 模型
+          <code>baidu/Unlimited-SVG</code>（MIT 协议）：把整张 2048×2048 图像压缩成 1024 个视觉 Token，
+          再由约 0.5B 激活参数的 MoE 解码器一笔一画写出上万 Token 的分层可编辑 SVG。
+          本站把官方免费 ZeroGPU 演示端点包装成大陆可直连的网页工具：
+          <b>浏览器 → Cloudflare Pages（大陆可达）→ 服务端代理 → Hugging Face ZeroGPU（免费 GPU）</b>，
+          全程不需要本机 GPU，也不需要科学上网。</p>
+        <h4>为什么建议在设置里填 Hugging Face Token？</h4>
+        <p>ZeroGPU 的免费算力按「调用者身份」记账。匿名请求会落到代理出口 IP 的共享配额上，高峰期容易被限流；
+          填上你自己的 HF Token（<a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">免费注册即可获取</a>，
+          选 fine-grained、勾选 "Make calls to Inference Providers" 即可），配额记在你自己账户下，稳定得多。
+          Token 只保存在<b>你浏览器的 localStorage</b> 里，仅在转发给上游时使用，本站不做任何持久存储。</p>
+        <h4>温度怎么选？</h4>
+        <p>官方建议：<b>图表 / CAD / 架构图 / UI 线框</b>用 0–0.3（贪婪解码，几何和文字位置严格精准）；
+          <b>照片 / 自然风景</b>用 0.5–0.8，避免笔触死循环、层次更自然。</p>
+        <h4>常见问题</h4>
+        <ul>
+          <li><b>提示配额（quota）不足？</b>匿名共享配额用完了——在设置里填 HF Token，或过几小时再试，或切另一条上游线路。</li>
+          <li><b>流中途断了？</b>正常会自动从断点续写（最多 2 次）；模型偶尔会从头重画，也会自动跟随（最多 10 次）。</li>
+          <li><b>结果没画完就停？</b>关掉「自动多轮续写」时，GPU 时间窗到点就会停；开启后会自动接力到闭合。</li>
+          <li><b>写实照片还原有限？</b>模型输出是矢量插画风格，不是照片级位图，超复杂图像可能超出 30k Token 上限。</li>
+        </ul>
+      </div>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <span>模型 <a href="https://github.com/baidu/Unlimited-SVG" target="_blank" rel="noopener">baidu/Unlimited-SVG</a>（MIT）· 推理 Hugging Face ZeroGPU · 托管 Cloudflare Pages</span>
+</footer>
+
+<!-- ============ 设置抽屉 ============ -->
+<div id="drawerMask" hidden></div>
+<aside id="drawer" hidden aria-label="设置">
+  <h3>设置</h3>
+  <label class="field">
+    <span>Hugging Face Token <em>（可选，强烈建议）</em></span>
+    <input type="password" id="hfTokenInput" placeholder="hf_xxxxxxxx" autocomplete="off" spellcheck="false">
+    <span class="hint">配额记在你自己 HF 账户下，比匿名共享稳定得多。只存在本浏览器。</span>
+  </label>
+  <div class="field">
+    <span>上游线路</span>
+    <label class="radio"><input type="radio" name="upstream" value="primary" checked>
+      <div><b>主线 · akhaliq ZeroGPU</b><i>akhaliq-unlimited-svg-zerogpu.hf.space</i></div></label>
+    <label class="radio"><input type="radio" name="upstream" value="official">
+      <div><b>官方 · baidu Space</b><i>baidu-unlimited-svg.hf.space</i></div></label>
+  </div>
+  <div class="field btns">
+    <button class="btn primary" id="saveCfgBtn" type="button">保存</button>
+    <button class="btn ghost" id="closeDrawerBtn" type="button">关闭</button>
+  </div>
+</aside>
+
+<div id="toast" hidden></div>
+
+<noscript><div class="nojs">本工具需要启用 JavaScript。</div></noscript>
+
+<script src="/app.js"></script>
+</body>
+</html>

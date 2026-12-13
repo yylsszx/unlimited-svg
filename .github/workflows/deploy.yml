@@ -1,0 +1,41 @@
+name: Deploy to Cloudflare Pages
+
+# push 到 main 即自动同步部署到 Cloudflare Pages（直传模式）。
+# 需要在仓库 Settings → Secrets → Actions 配置两个 secret：
+#   CLOUDFLARE_API_TOKEN   具有 Cloudflare Pages:Edit 权限的 API Token
+#   CLOUDFLARE_ACCOUNT_ID  Cloudflare 账户 ID
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Deploy to Cloudflare Pages (direct upload)
+        run: |
+          npx -y wrangler@4 pages deploy public \
+            --project-name=unlimited-svg \
+            --branch=main \
+            --commit-dirty=true \
+            --compatibility-date=2026-12-01
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Deployment URL
+        run: echo "Cloudflare Pages 部署完成：https://unlimited-svg.pages.dev（若项目名冲突则见 wrangler 输出的实际域名）"
