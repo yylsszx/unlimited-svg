@@ -415,18 +415,18 @@
   }
 
   /*
-   * ZeroGPU 时窗限制自动降档：上游按当前实测速度估算 GPU 时长，
-   * 请求过长（如默认 8192 tokens 在测速偏低时）会触发
-   * ZeroGPUIllegalDuration 拒绝。此时把单轮长度减半重试，
-   * 链式续写机制会自动把剩下的部分接力补完，用户体验不受影响。
+   * 上游时窗/配额自动降档：ZeroGPU 按当前实测速度估算 GPU 时长，
+   * 请求过长会触发 ZeroGPUIllegalDuration；匿名/低配额时段会触发
+   * ZeroGPUQuotaExceeded（剩余秒数不足）。两种场景都把单轮长度减半重试，
+   * 让请求时长逐渐逼近可用额度，链式续写机制会自动把剩下的部分接力补完。
    */
   function tryDurationDowngrade(msg) {
-    if (!/ZeroGPUIllegalDuration|GPU duration|IllegalDuration/i.test(String(msg))) return false;
+    if (!/ZeroGPUIllegalDuration|GPU duration|IllegalDuration|ZeroGPUQuotaExceeded|quota \(/i.test(String(msg))) return false;
     if (state.durationHalvings >= 5) return false;
     state.durationHalvings += 1;
     const prev = state.effectiveTokens || cfg.tokens;
     state.effectiveTokens = Math.max(512, Math.floor(prev / 2));
-    setNote(`上游 GPU 时窗限制（${prev} tokens 时窗过长），已自动降到 ${state.effectiveTokens} tokens 重试（第 ${state.durationHalvings}/5 次），缺失部分由自动续写接力。`, "warn");
+    setNote(`上游 GPU 时窗/配额限制（${prev} tokens 请求时长过长），已自动降到 ${state.effectiveTokens} tokens 重试（第 ${state.durationHalvings}/5 次）；仍受限时建议在设置里填自己的 Hugging Face Token，缺失部分由自动续写接力。`, "warn");
     setChip("live", "自动降档重试");
     state.done = true;
     setTimeout(() => {
@@ -459,7 +459,7 @@
     state.done = true;
     abortTake();
     setRunning(false);
-    if (tryDurationDowngrade(msg)) return; // 时窗限制：自动降档重试
+    if (tryDurationDowngrade(msg)) return; // 时窗/配额限制：自动降档重试
     const q = /quota|429|exceed|limit/i.test(msg);
     if (state.raw) {
       finalize("interrupted");
