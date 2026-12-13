@@ -56,7 +56,7 @@
 
 本仓库 push 到 `main` 分支后，GitHub Actions 会自动执行 `wrangler pages deploy`（直传模式），把 `public/`（静态）与 `functions/`（Pages Functions）一起部署到 Cloudflare Pages。**不是** Workers 部署，也**不依赖** Cloudflare 的 GitHub App 集成。
 
-首次在新环境使用时，需要配置两个 [Actions Secrets](https://github.com/yylsszx/unlimited-svg/settings/secrets/actions)：
+部署凭证放在 GitHub 环境密钥（Settings → Environments → **production** → Environment secrets），job 通过 `environment: production` 引用。首次在新环境使用时需要配置两个：
 
 | Secret | 值 |
 |---|---|
