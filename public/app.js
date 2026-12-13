@@ -59,6 +59,8 @@
     sawAny: false,
     sawComplete: false,
     finalInfo: null,
+    effectiveTokens: 0,  // 当前实际使用的单轮长度（可能因上游 GPU 时窗限制自动降档）
+    durationHalvings: 0, // 自动降档次数
   };
 
   /* ---------------- 配置 ---------------- */
@@ -289,7 +291,7 @@
         body: JSON.stringify({
           path: state.path,
           temperature: cfg.temperature,
-          max_tokens: cfg.tokens,
+          max_tokens: state.effectiveTokens || cfg.tokens,
           partial_svg: isContinue ? state.raw : "",
         }),
         signal: ctrl.signal,
@@ -412,6 +414,30 @@
     if (state.ctrl) { try { state.ctrl.abort(); } catch (_) {} state.ctrl = null; }
   }
 
+  /*
+   * ZeroGPU 时窗限制自动降档：上游按当前实测速度估算 GPU 时长，
+   * 请求过长（如默认 8192 tokens 在测速偏低时）会触发
+   * ZeroGPUIllegalDuration 拒绝。此时把单轮长度减半重试，
+   * 链式续写机制会自动把剩下的部分接力补完，用户体验不受影响。
+   */
+  function tryDurationDowngrade(msg) {
+    if (!/ZeroGPUIllegalDuration|GPU duration|IllegalDuration/i.test(String(msg))) return false;
+    if (state.durationHalvings >= 5) return false;
+    state.durationHalvings += 1;
+    const prev = state.effectiveTokens || cfg.tokens;
+    state.effectiveTokens = Math.max(512, Math.floor(prev / 2));
+    setNote(`上游 GPU 时窗限制（${prev} tokens 时窗过长），已自动降到 ${state.effectiveTokens} tokens 重试（第 ${state.durationHalvings}/5 次），缺失部分由自动续写接力。`, "warn");
+    setChip("live", "自动降档重试");
+    state.done = true;
+    setTimeout(() => {
+      if (!state.running) {
+        state.done = false;
+        runTake(!!state.raw);
+      }
+    }, 800);
+    return true;
+  }
+
   /* 断流自动恢复：同一轮用 partial_svg 重排（≤2 次） */
   function recover(reason) {
     if (state.done) return;
@@ -433,6 +459,7 @@
     state.done = true;
     abortTake();
     setRunning(false);
+    if (tryDurationDowngrade(msg)) return; // 时窗限制：自动降档重试
     const q = /quota|429|exceed|limit/i.test(msg);
     if (state.raw) {
       finalize("interrupted");
@@ -507,6 +534,7 @@
     state.raw = ""; state.tokens = 0; state.resumes = 0;
     state.chain = 0; state.restarts = 0; state.done = false;
     state.chainBlocked = false; state.finalInfo = null;
+    state.effectiveTokens = cfg.tokens; state.durationHalvings = 0;
     $("progressSection").hidden = false;
     $("workSection").hidden = false;
     selectTab("preview");
@@ -529,6 +557,8 @@
     } catch (e) {
       setRunning(false);
       if (e && e.name === "AbortError") return;
+      // join 阶段也可能收到上游时窗限制错误：自动降档重试
+      if (e && e.apiError && tryDurationDowngrade(JSON.stringify(e.apiError) + " " + e.message)) return;
       setChip("err", "生成失败");
       setNote("请求失败：" + (e.apiError ? JSON.stringify(e.apiError).slice(0, 400) : e.message), "err");
       $("rerunBtn").hidden = false;
