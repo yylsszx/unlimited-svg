@@ -74,6 +74,17 @@ wrangler pages project create unlimited-svg --production-branch=main  # 仅首�
 wrangler pages deploy public --project-name=unlimited-svg --branch=main --commit-dirty=true
 ```
 
+## 自托管（任意 Linux / Node ≥ 18，一行命令）
+
+除 Cloudflare Pages 外，本仓库自带一个**零依赖 Node 服务器**（`server.js`），直接复用同一份前端与同一份代理代码，适合自有 VPS / 内网机 / 本地试用：
+
+```bash
+node server.js   # 默认 0.0.0.0:3000，可用 PORT 环境变量改端口
+```
+
+- 静态前端：`public/`；API 代理：`functions/api/[[route]].js`（与 Pages 部署**同一份代码**，纯 Web 标准 API）
+- 需要服务器可访问 `*.hf.space`（境外主机或代理网络环境均可）
+
 ## 目录结构
 
 ```
@@ -85,6 +96,8 @@ wrangler pages deploy public --project-name=unlimited-svg --branch=main --commit
 ├── functions/
 │   └── api/[[route]].js     # Pages Function 代理（/api/status /api/upload /api/convert）
 ├── .github/workflows/deploy.yml   # push → main 自动同步部署到 Cloudflare Pages
+├── server.js               # 自托管 Node 服务器（零依赖，同一套代码）
+├── package.json            # npm start 入口
 ├── wrangler.toml           # Pages 项目配置（项目名、输出目录、兼容日期）
 └── LICENSE                  # MIT
 ```

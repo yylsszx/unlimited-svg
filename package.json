@@ -1,0 +1,15 @@
+{
+  "name": "unlimited-svg-web-studio",
+  "version": "1.0.0",
+  "description": "Unlimited-SVG Web 工作台 — 把 baidu/Unlimited-SVG 变成开箱即用的网页工具（Cloudflare Pages 同款应用的自宿主 Node 服务器）",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "license": "MIT",
+  "private": true
+}
